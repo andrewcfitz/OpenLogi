@@ -107,7 +107,7 @@ pub async fn write_key_image_on(
     let packets = image_packets(origin, display.key_size, image);
     // `image_packets` always yields the first packet; the ack echoes the
     // last one's part.
-    let ack_part = packets[packets.len() - 1][4] & !PART_MARKER;
+    let ack_part = packets[packets.len() - 1][4];
 
     let channel = shared.channel();
     let (ack_tx, ack_rx) = oneshot::channel();
@@ -148,9 +148,23 @@ pub async fn write_key_image_on(
 /// echoes `ack_part`: `Ok` when it took the image, `Err` with the status it
 /// sent otherwise, and `None` when `report` answers anything else — another
 /// function, another write's part, or a header cut short.
-fn image_ack(report: &[u8], ack_part: u8) -> Option<Result<(), [u8; 2]>> {
+/// The device's answer in `report` to the image write whose acknowledgement
+/// echoes `sent_part`: `Ok` when it took the image, `Err` with the status it
+/// sent otherwise, and `None` when `report` answers anything else — another
+/// function, another write's part, or a header cut short.
+///
+/// The echo carries the part INDEX with 0xc0 set, whatever edge markers the
+/// sent part byte had: a seven-packet write sent as 0xa1…a7 was acked
+/// 0xc1…c7 on hardware (2026-11-14). Matching on the index bits alone
+/// accepts the echo of every multi-packet write; comparing the sent byte
+/// directly only ever matched single-packet writes, whose masked byte is
+/// the echo by coincidence.
+fn image_ack(report: &[u8], sent_part: u8) -> Option<Result<(), [u8; 2]>> {
+    // The index is the low five bits: the sent byte carries it under the
+    // 0x20 marker, the echo under 0x40 (0xa1 -> 0xc1 for part 1).
+    let expected_index = sent_part & 0x1F;
     match input_payload(report, VendorFunction::Image)? {
-        [part, high, low, ..] if *part == ack_part => {
+        [part, high, low, ..] if part & 0x1F == expected_index => {
             let status = [*high, *low];
             Some(if status == ACK_ACCEPTED {
                 Ok(())

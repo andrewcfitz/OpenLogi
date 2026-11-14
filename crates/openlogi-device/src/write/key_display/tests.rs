@@ -148,23 +148,34 @@ fn only_a_wired_keypad_with_display_keys_has_a_key_display() {
 
 #[test]
 fn only_a_vendor_image_report_for_this_write_counts_as_an_ack() {
+    // The device echoes the part INDEX with 0xc0 set, whatever edge markers
+    // the sent part byte carried (hardware-observed: a seven-packet write
+    // with part bytes 0xa1…a7 was acked 0xc1…c7, 2026-11-14).
+    fn ack_for(index: u8) -> Vec<u8> {
+        let mut ack = vec![0u8; 32];
+        ack[..7].copy_from_slice(&[0x13, 0xff, 0x02, 0x2b, 0xc0 | index, 0x00, 0x01]);
+        ack
+    }
     // A single-packet write's part is 0xe1; the ack echoes it as 0xc1.
-    let part = 0xe1 & !PART_MARKER;
-    assert_eq!(image_ack(&hardware_ack(), part), Some(Ok(())));
-    // The last packet of a three-packet write is 0x63, echoed as 0x43.
-    assert_eq!(image_ack(&hardware_ack(), 0x63 & !PART_MARKER), None);
+    assert_eq!(image_ack(&ack_for(1), 0xe1), Some(Ok(())));
+    // The last packet of a three-packet write is sent as 0x63, echoed as 0xc3.
+    assert_eq!(image_ack(&ack_for(3), 0x63), Some(Ok(())));
+    // The index is matched in the low five bits: an echo with 0x40 unset
+    // and only the 0x80 marker (0x81) still counts.
+    assert_eq!(image_ack(&ack_for(1), 0x81), Some(Ok(())));
     // A grid-key press shares the channel, not the function.
     assert_eq!(
-        image_ack(&[0x13, 0xff, 0x02, 0x00, 0xc1, 0x00, 0x01], part),
+        image_ack(&[0x13, 0xff, 0x02, 0x00, 0xc1, 0x00, 0x01], 0xa1),
         None
     );
     // A HID++ long reply with the same leading bytes is another report.
     assert_eq!(
-        image_ack(&[0x11, 0xff, 0x02, 0x2b, 0xc1, 0x00, 0x01], part),
+        image_ack(&[0x11, 0xff, 0x02, 0x2b, 0xc1, 0x00, 0x01], 0xa1),
         None
     );
-    assert_eq!(image_ack(&[0x13, 0xff, 0x02, 0x2b, 0xc1], part), None);
-    assert_eq!(image_ack(&[0x13, 0xff], part), None);
+    // A different part's ack is not this write's.
+    assert_eq!(image_ack(&ack_for(2), 0xa1), None);
+    assert_eq!(image_ack(&[0x13, 0xff], 0xa1), None);
 }
 
 #[test]
