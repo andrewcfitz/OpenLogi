@@ -3,6 +3,7 @@
 //! unified `bindings` map.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,15 @@ use crate::binding::{
 };
 use crate::device::{Capabilities, DeviceKind, DeviceModelInfo, LightCapabilities};
 use crate::hid::{DisableKeysMask, Dpi, PointerSpeed, ReportRate};
+
+/// One custom face: the image file painted on a keypad key instead of the
+/// binding's glyph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceImage {
+    /// Image file path; cover-cropped and scaled to the panel's key size.
+    pub image: PathBuf,
+}
 
 /// A known key controlled by HID++ `0x4521 DisableKeys`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -401,6 +411,21 @@ pub struct DeviceConfig {
     /// One page is the default and is omitted from `config.toml`.
     #[serde(default, skip_serializing_if = "is_first_page")]
     pub keypad_pages: KeypadPage,
+    /// Custom face images for a keypad's LCD keys, keyed by the grid slot's
+    /// [`ButtonId`] config name (`gridTopLeft`, `"page2:gridTopLeft"`). A set
+    /// face is rendered on that slot instead of the binding's glyph; the file
+    /// is resized to the panel's key size when painted. Empty by default and
+    /// omitted from `config.toml`. See the key-display watcher for rendering.
+    ///
+    /// Each entry is a struct (`image = "…"`) rather than a bare path so the
+    /// config stores one section header per face — the shape the config's
+    /// formatting-preserving editor rewrites losslessly. Bare string values
+    /// would live as dotted keys under one table header, and this editor
+    /// re-associates the comments of moved dotted keys into the brackets of
+    /// their re-emitted headers, which corrupts the file (observed
+    /// 2026-11-14).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub key_faces: BTreeMap<ButtonId, FaceImage>,
     /// Who runs a G-series keyboard's G1–G5. The keyboard's onboard actions
     /// are the default and are omitted from `config.toml`.
     #[serde(default, skip_serializing_if = "is_default_g_key_owner")]
@@ -524,6 +549,7 @@ impl Default for DeviceConfig {
             onboard_memory: None,
             gshift_bindings: BTreeMap::new(),
             keypad_pages: KeypadPage::FIRST,
+            key_faces: BTreeMap::new(),
             g_key_owner: GKeyOwner::Keyboard,
             gaming_key_mode: GamingKeyMode::Profiles,
             g_key_profile_names: BTreeMap::new(),
@@ -698,6 +724,8 @@ struct RawDeviceConfig {
     #[serde(default)]
     keypad_pages: KeypadPage,
     #[serde(default)]
+    key_faces: BTreeMap<ButtonId, FaceImage>,
+    #[serde(default)]
     g_key_owner: GKeyOwner,
     #[serde(default)]
     gaming_key_mode: GamingKeyMode,
@@ -774,6 +802,7 @@ impl From<RawDeviceConfig> for DeviceConfig {
             onboard_memory: raw.onboard_memory,
             gshift_bindings: raw.gshift_bindings,
             keypad_pages: raw.keypad_pages,
+            key_faces: raw.key_faces,
             g_key_owner: raw.g_key_owner,
             gaming_key_mode: raw.gaming_key_mode,
             g_key_profile_names: raw.g_key_profile_names,

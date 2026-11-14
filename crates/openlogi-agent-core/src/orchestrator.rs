@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::binding::{
-    ActionRingIcon, Binding, ButtonId, GamingButtons, GamingLayout, GridKey, KeypadPage, ModeKey,
+    ActionRingIcon, Binding, ButtonId, GamingButtons, GamingLayout, GridKey, GridSlot, KeypadPage,
+    ModeKey,
 };
 use openlogi_core::bindings::{bindings_on_page, button_bindings_for, oshook_gestures_for};
 use openlogi_core::config::{
@@ -1394,13 +1395,29 @@ impl Orchestrator {
             .filter_map(|dev| {
                 let route = dev.route.clone()?;
                 let display = key_display_for(&route)?;
+                let page = self.keypad_page(&dev.config_key);
                 let bindings = self.current_page_of(
                     &dev.config_key,
                     &self.foreground_key_bindings(&dev.config_key),
                 );
+                let key_faces = self
+                    .config
+                    .devices
+                    .get(dev.config_key.as_str())
+                    .map(|config| &config.key_faces);
                 let faces = GridKey::ALL
                     .into_iter()
-                    .map(|key| (key, key_face(bindings.get(&ButtonId::grid(key)))))
+                    .map(|key| {
+                        let binding_face =
+                            key_face(bindings.get(&ButtonId::grid(key)));
+                        let face = key_faces
+                            .and_then(|faces| {
+                                faces.get(&ButtonId::Grid(GridSlot { page, key }))
+                            })
+                            .map(|face| KeyFace::Image(Arc::new(face.image.clone())))
+                            .unwrap_or(binding_face);
+                        (key, face)
+                    })
                     .collect();
                 let generation = self.panel_generations.get(&route).copied().unwrap_or(0);
                 Some(KeyDisplaySpec {

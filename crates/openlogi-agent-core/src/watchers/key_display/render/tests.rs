@@ -63,3 +63,66 @@ fn a_zero_sized_tile_is_refused() {
         Err(RenderError::TileSize(0))
     ));
 }
+
+mod custom_faces {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    /// Write `img` as a JPEG so a face renders from disk the way a real
+    /// custom face does, and return its path.
+    fn write_face(img: &RgbImage, name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "openlogi-face-test-{}-{}",
+            std::process::id(),
+            name
+        ));
+        img.save_with_format(&path, ImageFormat::Jpeg)
+            .expect("a generated face saves");
+        path
+    }
+
+    #[test]
+    fn a_custom_face_fills_the_tile() {
+        let img: RgbImage = RgbImage::from_pixel(56, 56, Rgb([200, 30, 30]));
+        let path = write_face(&img, "square.jpg");
+        let tile = render_tile(KeyFace::Image(Arc::new(path)), KEY).unwrap();
+        let decoded = decode(&tile);
+        // cover-crop + Lanczos of a flat colour keeps the colour across the
+        // whole tile; JPEG ring near the edge only, so sample the middle
+        assert!(luma(*decoded.get_pixel(59, 59)) > 60);
+    }
+
+    #[test]
+    fn a_wide_face_is_center_cropped_not_stretched() {
+        let img: RgbImage = RgbImage::from_pixel(300, 56, Rgb([30, 200, 30]));
+        let path = write_face(&img, "wide.jpg");
+        let tile = render_tile(KeyFace::Image(Arc::new(path)), KEY).unwrap();
+        let decoded = decode(&tile);
+        // both flanks come from inside the crop: green, not edge streaks
+        assert!(luma(*decoded.get_pixel(20, 59)) > 60);
+        assert!(luma(*decoded.get_pixel(97, 59)) > 60);
+    }
+
+    #[test]
+    fn a_large_photo_still_renders() {
+        // 512x512 of noise: the worst case for JPEG size — the write chunks
+        // it into packets, so it must still come back a valid tile
+        let mut img = RgbImage::new(512, 512);
+        let mut seed = 0x12345678u32;
+        for pixel in img.pixels_mut() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *pixel = Rgb([seed as u8, (seed >> 8) as u8, (seed >> 16) as u8]);
+        }
+        let path = write_face(&img, "noise.jpg");
+        let tile = render_tile(KeyFace::Image(Arc::new(path)), KEY).unwrap();
+        assert!(tile.as_bytes().len() <= u16::MAX as usize);
+    }
+
+    #[test]
+    fn a_missing_file_renders_as_an_error_the_watcher_blanks() {
+        let path = std::env::temp_dir().join("openlogi-face-test-does-not-exist.jpg");
+        let error = render_tile(KeyFace::Image(Arc::new(path)), KEY).unwrap_err();
+        assert!(matches!(error, RenderError::LoadImage { .. }));
+    }
+}

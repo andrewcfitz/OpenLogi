@@ -6,6 +6,8 @@
 //! the baseline JPEG the vendor image write carries.
 
 use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use image::ExtendedColorType;
 use image::ImageEncoder as _;
@@ -16,12 +18,16 @@ use resvg::{tiny_skia, usvg};
 use thiserror::Error;
 
 /// What one LCD key shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum KeyFace {
     /// Nothing — the key is unbound, so it does nothing and shows nothing.
     Blank,
     /// The glyph of the action the key is bound to.
     Icon(ActionRingIcon),
+    /// A caller-provided image file, rendered instead of the action glyph —
+    /// the per-slot custom face from `DeviceConfig::key_faces`. The path is
+    /// shared because faces are rebuilt from config on every respec.
+    Image(Arc<PathBuf>),
 }
 
 /// Why a face could not be turned into a tile. Every arm is a defect in the
@@ -31,6 +37,14 @@ pub enum RenderError {
     /// The icon's asset path names no embedded SVG.
     #[error("no embedded icon at {0}")]
     MissingIcon(&'static str),
+    /// A custom face image could not be read or decoded.
+    #[error("cannot load face image {path}: {message}")]
+    LoadImage {
+        /// The image path that failed.
+        path: PathBuf,
+        /// The loader's message.
+        message: String,
+    },
     /// The embedded SVG did not parse.
     #[error("icon {path} is not valid SVG: {message}")]
     Svg {
@@ -57,13 +71,49 @@ const JPEG_QUALITY: u8 = 90;
 
 /// Render `face` as a `size`-square tile.
 pub fn render_tile(face: KeyFace, size: u16) -> Result<KeyImageJpeg, RenderError> {
-    let mut pixmap = tiny_skia::Pixmap::new(u32::from(size), u32::from(size))
-        .ok_or(RenderError::TileSize(size))?;
-    pixmap.fill(tiny_skia::Color::BLACK);
-    if let KeyFace::Icon(icon) = face {
-        draw_icon(&mut pixmap, icon)?;
+    match &face {
+        KeyFace::Image(path) => render_image_face(path, size),
+        KeyFace::Blank | KeyFace::Icon(_) => {
+            let mut pixmap = tiny_skia::Pixmap::new(u32::from(size), u32::from(size))
+                .ok_or(RenderError::TileSize(size))?;
+            pixmap.fill(tiny_skia::Color::BLACK);
+            if let KeyFace::Icon(icon) = face {
+                draw_icon(&mut pixmap, icon)?;
+            }
+            encode(&pixmap, size)
+        }
     }
-    encode(&pixmap, size)
+}
+
+/// Render a custom face image: load the file and cover-crop to the tile's
+/// square, then encode at the glyph quality. The write chunks its output
+/// into packets, so a photographic tile larger than one packet is fine;
+/// only the write's `u16` declared length bounds it (a 118px tile cannot
+/// reach it).
+fn render_image_face(path: &PathBuf, size: u16) -> Result<KeyImageJpeg, RenderError> {
+    let img = image::open(path).map_err(|error| RenderError::LoadImage {
+        path: path.clone(),
+        message: error.to_string(),
+    })?;
+    // Cover: center-crop to a square of the shorter side, then scale to the
+    // tile, so faces of any aspect fill the key without distortion.
+    let (width, height) = (img.width(), img.height());
+    let side = width.min(height);
+    let img = img.crop_imm((width - side) / 2, (height - side) / 2, side, side);
+    let img = img.resize_exact(
+        u32::from(size),
+        u32::from(size),
+        image::imageops::FilterType::Lanczos3,
+    );
+    let rgb: Vec<u8> = img.to_rgb8().into_raw();
+    let mut jpeg = Cursor::new(Vec::new());
+    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .write_image(&rgb, u32::from(size), u32::from(size), ExtendedColorType::Rgb8)
+        .map_err(|error| RenderError::Encode(error.to_string()))?;
+    let bytes = jpeg.into_inner();
+    let len = bytes.len();
+    KeyImageJpeg::new(bytes)
+        .ok_or_else(|| RenderError::Encode(format!("{len} bytes do not fit the image write")))
 }
 
 fn draw_icon(pixmap: &mut tiny_skia::Pixmap, icon: ActionRingIcon) -> Result<(), RenderError> {
