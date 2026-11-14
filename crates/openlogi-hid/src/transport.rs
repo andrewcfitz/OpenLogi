@@ -765,25 +765,18 @@ impl RawHidChannel for AsyncHidChannel {
     }
 
     async fn write_report(&self, src: &[u8]) -> Result<usize, Box<dyn Error + Send + Sync>> {
-        eprintln!("BARSYNC-TRACE write_report: len={} usage={:04x}:{:04x}", src.len(), self.info.usage_page, self.info.usage_id);
-        let t0 = std::time::Instant::now();
         self.device_io.ensure_allowed()?;
         let mut w = self.writer.lock().await;
         self.device_io.ensure_allowed()?;
-        let r = match w.write_output_report(src).await {
-            Ok(()) => {
-                eprintln!("BARSYNC-TRACE write_report ok in {:?}", t0.elapsed());
-                Ok(src.len())
-            }
+        match w.write_output_report(src).await {
+            Ok(()) => Ok(src.len()),
             Err(e) => {
-                eprintln!("BARSYNC-TRACE write_report ERR {:?} after {:?}", e, t0.elapsed());
                 if matches!(e, async_hid::HidError::Disconnected) {
                     self.mark_disconnected();
                 }
                 Err(e.into())
             }
-        };
-        r
+        }
     }
 
     async fn read_report(&self, buf: &mut [u8]) -> Result<usize, Box<dyn Error + Send + Sync>> {
