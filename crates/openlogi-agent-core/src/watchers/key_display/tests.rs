@@ -315,3 +315,64 @@ fn a_key_whose_write_failed_is_repainted_even_when_its_old_face_returns() {
     assert!(painted.plan(&copy, now + RETRY_DELAY).is_empty());
     assert_eq!(painted.next_retry(), None);
 }
+
+mod respec_settling {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::sync::watch;
+
+    fn route() -> DeviceRoute {
+        keypad(0xc354)
+    }
+
+    fn spec_of(generation: u64, face: KeyFace) -> KeyDisplaySpec {
+        let mut spec = spec(route(), generation, &[]);
+        spec.faces.insert(GridKey::TopLeft, face);
+        spec
+    }
+
+    async fn channel(
+        first: KeyDisplaySpec,
+    ) -> (watch::Sender<Arc<Vec<KeyDisplaySpec>>>, SharedKeyDisplaySpecs) {
+        let (tx, rx) = watch::channel(Arc::new(vec![first]));
+        (tx, rx)
+    }
+
+    #[tokio::test]
+    async fn a_page_flip_burst_settles_to_the_final_spec() {
+        let initial = spec_of(1, KeyFace::Blank);
+        let (tx, mut rx) = channel(initial.clone()).await;
+        let previous = (*rx.borrow_and_update()).clone();
+
+        // a rapid burst of page-turn respecs: five specs inside the window
+        let burst = tokio::spawn(async move {
+            for face in [KeyFace::Blank, KeyFace::Icon(ActionRingIcon::Copy),
+                         KeyFace::Blank, KeyFace::Icon(ActionRingIcon::Paste),
+                         KeyFace::Icon(ActionRingIcon::Cut)] {
+                tx.send(Arc::new(vec![spec_of(1, face)])).unwrap();
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        });
+
+        let latest_arg = Arc::clone(&rx.borrow_and_update());
+        let latest = settle_respec(&mut rx, latest_arg, &previous).await;
+        burst.await.unwrap();
+        // one paint, of the faces the burst ended on
+        assert_eq!(latest[0].faces[&GridKey::TopLeft], KeyFace::Icon(ActionRingIcon::Cut));
+    }
+
+    #[tokio::test]
+    async fn a_moved_generation_bypasses_the_settle_window() {
+        let initial = spec_of(1, KeyFace::Blank);
+        let (tx, mut rx) = channel(initial.clone()).await;
+        let previous = (*rx.borrow_and_update()).clone();
+        let before = std::time::Instant::now();
+
+        tx.send(Arc::new(vec![spec_of(2, KeyFace::Icon(ActionRingIcon::Copy))])).unwrap();
+
+        let latest_arg = Arc::clone(&rx.borrow_and_update());
+        let latest = settle_respec(&mut rx, latest_arg, &previous).await;
+        assert!(before.elapsed() < Duration::from_millis(150));
+        assert_eq!(latest[0].generation, 2);
+    }
+}

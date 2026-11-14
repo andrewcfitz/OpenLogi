@@ -288,8 +288,13 @@ async fn manage(
 ) -> ManagerCompletion {
     let mut painted = Painted::default();
     let mut tiles = Tiles::default();
+    let mut previous: Vec<KeyDisplaySpec> = Vec::new();
     loop {
-        let wanted = Arc::clone(&specs.borrow_and_update());
+        let wanted = {
+            let latest = Arc::clone(&specs.borrow_and_update());
+            settle_respec(&mut specs, latest, &previous).await
+        };
+        previous = (*wanted).clone();
         let pending = painted.plan(&wanted, Instant::now());
         tokio::select! {
             () = paint_all(&pending, &mut painted, &mut tiles, &access) => {}
@@ -304,6 +309,61 @@ async fn manage(
             }
             () = wait_for_deadline(retry) => {}
             _ = &mut shutdown => return ManagerCompletion::Graceful,
+        }
+    }
+}
+
+/// How long a cosmetic respec (a keypad page turn, an app switch) waits for
+/// the churn to settle before painting, and the ceiling on one burst — a
+/// user parked on the page button repaints within a second, not never.
+const RESPEC_SETTLE: Duration = Duration::from_millis(300);
+const RESPEC_SETTLE_MAX: Duration = Duration::from_secs(1);
+
+/// Collapse a burst of respecs into one paint.
+///
+/// Rapid keypad page turns otherwise repaint on every flip, cancelling
+/// multi-packet image writes mid-sequence — the device then acks nothing and
+/// the panel's failure backoff hides the keys for up to [`MAX_RETRY_DELAY`]
+/// (observed on hardware, 2026-11-14). A settle window rides out the burst:
+/// while the spec keeps changing inside it, repaint waits; the moment it is
+/// quiet, the latest faces paint once.
+///
+/// A moved panel generation is a reconnect or a system wake — the panel lost
+/// everything it was showing and the user is looking at a dead panel, so that
+/// paints at once, bypassing the window.
+async fn settle_respec(
+    specs: &mut SharedKeyDisplaySpecs,
+    latest: Arc<Vec<KeyDisplaySpec>>,
+    previous: &[KeyDisplaySpec],
+) -> Arc<Vec<KeyDisplaySpec>> {
+    /// Whether `latest` holds a moved panel generation against `previous` —
+    /// a reconnect or a system wake, which must paint immediately.
+    fn generation_moved(latest: &[KeyDisplaySpec], previous: &[KeyDisplaySpec]) -> bool {
+        latest.iter().any(|spec| {
+            previous
+                .iter()
+                .find(|old| old.route == spec.route)
+                .is_none_or(|old| old.generation != spec.generation)
+        })
+    }
+
+    if previous.is_empty() || generation_moved(previous, &latest) {
+        return latest;
+    }
+    let deadline = Instant::now() + RESPEC_SETTLE_MAX;
+    let mut current = latest;
+    loop {
+        match tokio::time::timeout(RESPEC_SETTLE, specs.changed()).await {
+            // quiet for the window — this spec is the one to paint
+            Err(_) => return current,
+            // the publisher is gone; let the caller's own handling deal with it
+            Ok(Err(_)) => return current,
+            Ok(Ok(())) => {
+                current = Arc::clone(&specs.borrow_and_update());
+                if generation_moved(previous, &current) || Instant::now() >= deadline {
+                    return current;
+                }
+            }
         }
     }
 }
