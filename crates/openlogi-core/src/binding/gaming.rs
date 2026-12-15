@@ -111,6 +111,31 @@ pub const G903_LIGHTSPEED: GamingLayout = GamingLayout {
     stock_dpi_presets: &[400, 800, 1600, 3200, 6400],
 };
 
+/// G502 X wired (`046d:c099`), slot table from the `diag mouse-buttons
+/// --watch` dump in #1350. The sniper sits on slot 4 and Forward on slot 5,
+/// the reverse of the G502 LIGHTSPEED, and the wheel tilts on 6 and 7. The
+/// two buttons beside the left click are `G8` (front, DPI up) and `G7` (rear,
+/// DPI down); `G9` behind the wheel toggles the wheel mode, which has no host
+/// equivalent. `stock_dpi_presets` are the factory levels from Logitech's G502
+/// X setup guide, not read from the mouse.
+pub const G502_X: GamingLayout = GamingLayout {
+    model_keys: &["0c099"],
+    slots: &[
+        Slot::native(ButtonId::LeftClick),
+        Slot::native(ButtonId::RightClick),
+        Slot::native(ButtonId::MiddleClick),
+        Slot::native(ButtonId::Back),
+        Slot::stock(ButtonId::G6, Action::DpiShift),
+        Slot::native(ButtonId::Forward),
+        Slot::silent(ButtonId::WheelTiltLeft),
+        Slot::silent(ButtonId::WheelTiltRight),
+        Slot::stock(ButtonId::G9, Action::None),
+        Slot::stock(ButtonId::G8, Action::NextDpiPreset),
+        Slot::stock(ButtonId::G7, Action::PreviousDpiPreset),
+    ],
+    stock_dpi_presets: &[800, 1200, 1600, 2400, 3200],
+};
+
 /// A gaming mouse whose layout nobody has dumped. Its first five slots are
 /// the standard HID buttons, which the OS input hook remaps without host
 /// mode. G6 and up differ per model and are not guessed.
@@ -129,7 +154,7 @@ pub const STANDARD_BUTTONS: GamingLayout = GamingLayout {
     stock_dpi_presets: &[],
 };
 
-const LAYOUTS: &[&GamingLayout] = &[&G502_LIGHTSPEED, &G903_LIGHTSPEED];
+const LAYOUTS: &[&GamingLayout] = &[&G502_LIGHTSPEED, &G502_X, &G903_LIGHTSPEED];
 
 /// Whether a device is a G-series mouse, and which buttons it offers. The
 /// agent, the tabs and the Buttons panel all ask this one verdict.
@@ -328,6 +353,53 @@ mod tests {
             Some(Action::NextDpiPreset)
         );
         assert_eq!(layout.stock_action(ButtonId::WheelTiltLeft), None);
+    }
+
+    /// #730: the wired G502 X has the gaming tables and no ReprogControls, so
+    /// without a layout it fell back to the five standard buttons.
+    #[test]
+    fn g502_x_wired_slots_match_the_hardware_dump() {
+        use crate::device::{DeviceModelInfo, DeviceTransports};
+        let gaming = Capabilities::from_feature_ids(&[0x2201, 0x8060, 0x8100, 0x8110]);
+        let model = DeviceModelInfo {
+            entity_count: 2,
+            serial_number: None,
+            unit_id: [0; 4],
+            transports: DeviceTransports {
+                usb: true,
+                equad: false,
+                btle: false,
+                bluetooth: false,
+            },
+            model_ids: [0xc099, 0x0000, 0x0000],
+            extended_model_id: 0,
+        };
+        assert_eq!(model.model_key(), "0c099");
+        assert_eq!(
+            GamingButtons::for_device(&model.model_key(), Some(&gaming)),
+            Some(GamingButtons::Dumped(&G502_X))
+        );
+
+        let layout = &G502_X;
+        assert_eq!(layout.slots.len(), 11);
+        assert_eq!(layout.slot_of(ButtonId::G6), Some(4));
+        assert_eq!(layout.slot_of(ButtonId::Forward), Some(5));
+        assert_eq!(layout.slot_of(ButtonId::WheelTiltLeft), Some(6));
+        assert_eq!(layout.slot_of(ButtonId::WheelTiltRight), Some(7));
+        assert_eq!(layout.slot_of(ButtonId::G9), Some(8));
+        assert_eq!(layout.slot_of(ButtonId::G8), Some(9));
+        assert_eq!(layout.slot_of(ButtonId::G7), Some(10));
+        assert_eq!(layout.stock_action(ButtonId::G6), Some(Action::DpiShift));
+        assert_eq!(
+            layout.stock_action(ButtonId::G8),
+            Some(Action::NextDpiPreset)
+        );
+        assert_eq!(
+            layout.stock_action(ButtonId::G7),
+            Some(Action::PreviousDpiPreset)
+        );
+        assert!(layout.needs_host_mode(ButtonId::WheelTiltLeft));
+        assert!(!layout.needs_host_mode(ButtonId::Forward));
     }
 
     #[test]
