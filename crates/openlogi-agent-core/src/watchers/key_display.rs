@@ -248,7 +248,8 @@ impl Tiles {
             return Ok(Arc::clone(tile));
         }
         let tile = Arc::new(render_tile(face.clone(), size)?);
-        self.rendered.insert((face.clone(), size), Arc::clone(&tile));
+        self.rendered
+            .insert((face.clone(), size), Arc::clone(&tile));
         Ok(tile)
     }
 

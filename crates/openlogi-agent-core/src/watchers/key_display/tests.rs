@@ -333,7 +333,10 @@ mod respec_settling {
 
     async fn channel(
         first: KeyDisplaySpec,
-    ) -> (watch::Sender<Arc<Vec<KeyDisplaySpec>>>, SharedKeyDisplaySpecs) {
+    ) -> (
+        watch::Sender<Arc<Vec<KeyDisplaySpec>>>,
+        SharedKeyDisplaySpecs,
+    ) {
         let (tx, rx) = watch::channel(Arc::new(vec![first]));
         (tx, rx)
     }
@@ -346,9 +349,13 @@ mod respec_settling {
 
         // a rapid burst of page-turn respecs: five specs inside the window
         let burst = tokio::spawn(async move {
-            for face in [KeyFace::Blank, KeyFace::Icon(ActionRingIcon::Copy),
-                         KeyFace::Blank, KeyFace::Icon(ActionRingIcon::Paste),
-                         KeyFace::Icon(ActionRingIcon::Cut)] {
+            for face in [
+                KeyFace::Blank,
+                KeyFace::Icon(ActionRingIcon::Copy),
+                KeyFace::Blank,
+                KeyFace::Icon(ActionRingIcon::Paste),
+                KeyFace::Icon(ActionRingIcon::Cut),
+            ] {
                 tx.send(Arc::new(vec![spec_of(1, face)])).unwrap();
                 tokio::time::sleep(Duration::from_millis(40)).await;
             }
@@ -358,7 +365,10 @@ mod respec_settling {
         let latest = settle_respec(&mut rx, latest_arg, &previous).await;
         burst.await.unwrap();
         // one paint, of the faces the burst ended on
-        assert_eq!(latest[0].faces[&GridKey::TopLeft], KeyFace::Icon(ActionRingIcon::Cut));
+        assert_eq!(
+            latest[0].faces[&GridKey::TopLeft],
+            KeyFace::Icon(ActionRingIcon::Cut)
+        );
     }
 
     #[tokio::test]
@@ -368,7 +378,11 @@ mod respec_settling {
         let previous = (*rx.borrow_and_update()).clone();
         let before = std::time::Instant::now();
 
-        tx.send(Arc::new(vec![spec_of(2, KeyFace::Icon(ActionRingIcon::Copy))])).unwrap();
+        tx.send(Arc::new(vec![spec_of(
+            2,
+            KeyFace::Icon(ActionRingIcon::Copy),
+        )]))
+        .unwrap();
 
         let latest_arg = Arc::clone(&rx.borrow_and_update());
         let latest = settle_respec(&mut rx, latest_arg, &previous).await;

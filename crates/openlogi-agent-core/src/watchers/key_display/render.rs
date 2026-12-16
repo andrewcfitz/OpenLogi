@@ -108,7 +108,12 @@ fn render_image_face(path: &PathBuf, size: u16) -> Result<KeyImageJpeg, RenderEr
     let rgb: Vec<u8> = img.to_rgb8().into_raw();
     let mut jpeg = Cursor::new(Vec::new());
     JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-        .write_image(&rgb, u32::from(size), u32::from(size), ExtendedColorType::Rgb8)
+        .write_image(
+            &rgb,
+            u32::from(size),
+            u32::from(size),
+            ExtendedColorType::Rgb8,
+        )
         .map_err(|error| RenderError::Encode(error.to_string()))?;
     let bytes = jpeg.into_inner();
     let len = bytes.len();
