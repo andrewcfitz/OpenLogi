@@ -10,10 +10,37 @@
 use std::collections::BTreeMap;
 
 use super::Config;
+use super::FaceImage;
 use crate::app::{overlay_for, profile_key_for};
 use crate::binding::{Action, Binding, ButtonId};
 
 impl Config {
+    /// The custom face for `button` on `device_key` while `bundle_id` is in
+    /// front. The app's own face wins; a key the app's bindings override has
+    /// no face otherwise, so it shows the glyph of what it does there.
+    #[must_use]
+    pub fn effective_key_face(
+        &self,
+        device_key: &str,
+        bundle_id: Option<&str>,
+        button: ButtonId,
+    ) -> Option<&FaceImage> {
+        let device = self.devices.get(device_key)?;
+        if let Some(bid) = bundle_id {
+            if let Some(face) = overlay_for(&device.per_app_key_faces, &self.apps, bid)
+                .and_then(|faces| faces.get(&button))
+            {
+                return Some(face);
+            }
+            if overlay_for(&device.per_app_bindings, &self.apps, bid)
+                .is_some_and(|overlay| overlay.contains_key(&button))
+            {
+                return None;
+            }
+        }
+        device.key_faces.get(&button)
+    }
+
     /// Resolve the effective binding map for `device_key`, overlaying the
     /// per-app entry for `bundle_id` (if any) on top of the global per-device
     /// `bindings`. A per-app override replaces the whole button with a

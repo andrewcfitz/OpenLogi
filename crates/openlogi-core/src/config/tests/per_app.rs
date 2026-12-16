@@ -378,3 +378,57 @@ PLATFORM = ["com.example.editor", "com.example.editorbeta"]
     let reloaded = Config::load_from_path(&path).expect("saved config loads");
     assert_eq!(reloaded.apps, config.apps);
 }
+
+#[test]
+fn key_faces_follow_the_app_in_front() {
+    use crate::binding::{GridKey, GridSlot, KeypadPage};
+    use crate::config::FaceImage;
+    let slot = |key| {
+        ButtonId::Grid(GridSlot {
+            page: KeypadPage::FIRST,
+            key,
+        })
+    };
+    let face = |path: &str| FaceImage { image: path.into() };
+    let teams = "com.microsoft.teams2";
+    let mut cfg = Config::default();
+    for key in [GridKey::TopLeft, GridKey::TopMiddle, GridKey::TopRight] {
+        cfg.set_binding("keypad", slot(key), Binding::Single(Action::Copy));
+    }
+    let device = cfg.devices.get_mut("keypad").unwrap();
+    device
+        .key_faces
+        .insert(slot(GridKey::TopLeft), face("claude.png"));
+    device
+        .key_faces
+        .insert(slot(GridKey::TopMiddle), face("vscode.png"));
+    device
+        .key_faces
+        .insert(slot(GridKey::TopRight), face("ghostty.png"));
+    device
+        .per_app_key_faces
+        .entry(teams.to_string())
+        .or_default()
+        .insert(slot(GridKey::TopLeft), face("hand.png"));
+    cfg.set_per_app_binding("keypad", teams, slot(GridKey::TopLeft), Some(Action::Paste));
+    cfg.set_per_app_binding(
+        "keypad",
+        teams,
+        slot(GridKey::TopMiddle),
+        Some(Action::Paste),
+    );
+
+    let image = |app, key| {
+        cfg.effective_key_face("keypad", app, slot(key))
+            .map(|face| face.image.to_str().unwrap())
+    };
+    assert_eq!(image(None, GridKey::TopLeft), Some("claude.png"));
+    assert_eq!(image(Some(teams), GridKey::TopLeft), Some("hand.png"));
+    assert_eq!(
+        image(Some(teams), GridKey::TopMiddle),
+        None,
+        "an app-overridden key without its own face shows its action's glyph"
+    );
+    assert_eq!(image(Some(teams), GridKey::TopRight), Some("ghostty.png"));
+    assert_eq!(image(None, GridKey::Middle), None);
+}

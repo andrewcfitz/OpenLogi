@@ -1400,22 +1400,20 @@ impl Orchestrator {
                     &dev.config_key,
                     &self.foreground_key_bindings(&dev.config_key),
                 );
-                let key_faces = self
-                    .config
-                    .devices
-                    .get(dev.config_key.as_str())
-                    .map(|config| &config.key_faces);
                 let faces = GridKey::ALL
                     .into_iter()
                     .map(|key| {
-                        let binding_face =
-                            key_face(bindings.get(&ButtonId::grid(key)));
-                        let face = key_faces
-                            .and_then(|faces| {
-                                faces.get(&ButtonId::Grid(GridSlot { page, key }))
-                            })
-                            .map(|face| KeyFace::Image(Arc::new(face.image.clone())))
-                            .unwrap_or(binding_face);
+                        let binding_face = key_face(bindings.get(&ButtonId::grid(key)));
+                        let face = self
+                            .config
+                            .effective_key_face(
+                                &dev.config_key,
+                                self.current_app.as_deref(),
+                                ButtonId::Grid(GridSlot { page, key }),
+                            )
+                            .map_or(binding_face, |face| {
+                                KeyFace::Image(Arc::new(face.image.clone()))
+                            });
                         (key, face)
                     })
                     .collect();

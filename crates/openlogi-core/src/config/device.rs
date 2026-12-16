@@ -426,6 +426,10 @@ pub struct DeviceConfig {
     /// 2026-11-14).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub key_faces: BTreeMap<ButtonId, FaceImage>,
+    /// Per-application face overlays, keyed like `per_app_bindings` and
+    /// resolved by [`Config::effective_key_face`](crate::config::Config::effective_key_face).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub per_app_key_faces: BTreeMap<String, BTreeMap<ButtonId, FaceImage>>,
     /// Who runs a G-series keyboard's G1–G5. The keyboard's onboard actions
     /// are the default and are omitted from `config.toml`.
     #[serde(default, skip_serializing_if = "is_default_g_key_owner")]
@@ -550,6 +554,7 @@ impl Default for DeviceConfig {
             gshift_bindings: BTreeMap::new(),
             keypad_pages: KeypadPage::FIRST,
             key_faces: BTreeMap::new(),
+            per_app_key_faces: BTreeMap::new(),
             g_key_owner: GKeyOwner::Keyboard,
             gaming_key_mode: GamingKeyMode::Profiles,
             g_key_profile_names: BTreeMap::new(),
@@ -726,6 +731,8 @@ struct RawDeviceConfig {
     #[serde(default)]
     key_faces: BTreeMap<ButtonId, FaceImage>,
     #[serde(default)]
+    per_app_key_faces: BTreeMap<String, BTreeMap<ButtonId, FaceImage>>,
+    #[serde(default)]
     g_key_owner: GKeyOwner,
     #[serde(default)]
     gaming_key_mode: GamingKeyMode,
@@ -803,6 +810,7 @@ impl From<RawDeviceConfig> for DeviceConfig {
             gshift_bindings: raw.gshift_bindings,
             keypad_pages: raw.keypad_pages,
             key_faces: raw.key_faces,
+            per_app_key_faces: raw.per_app_key_faces,
             g_key_owner: raw.g_key_owner,
             gaming_key_mode: raw.gaming_key_mode,
             g_key_profile_names: raw.g_key_profile_names,
